@@ -162,7 +162,7 @@ export default function App() {
               textOverflow: "ellipsis",
             }}
           >
-            {name || "My Husband"}
+            {name || "Hi Srinivas"}
           </span>
         )}
 
