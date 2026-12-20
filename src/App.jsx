@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 
 export default function App() {
-  const [clicks, setClicks] = useState(0);
+  const [hearts, setHearts] = useState(0);
 
   return (
     <main
@@ -23,25 +23,38 @@ export default function App() {
       </p>
       <h1 style={{ fontSize: "40px", margin: "12px 0" }}>Pasture &amp; Co. is Live!</h1>
       <p style={{ maxWidth: "420px", opacity: 0.8, marginBottom: "24px" }}>
-        If you can see this page and the button below updates, your React build and Vercel link are
-        working properly.
+        Click the button below to test your live React app.
       </p>
+
       <button
         type="button"
-        onClick={() => setClicks((c) => c + 1)}
+        onClick={() => setHearts((h) => h + 1)}
         style={{
-          backgroundColor: "#1E3A2F",
-          color: "#FAF8F3",
+          background: "linear-gradient(135deg, #FF5E62 0%, #FF9966 50%, #E1306C 100%)",
+          color: "#FFFFFF",
           border: "none",
           borderRadius: "999px",
-          padding: "12px 24px",
-          fontSize: "15px",
-          fontWeight: 600,
+          padding: "14px 32px",
+          fontSize: "16px",
+          fontWeight: 700,
           cursor: "pointer",
+          boxShadow: "0 8px 20px rgba(225, 48, 108, 0.35)",
+          transition: "transform 0.15s ease",
         }}
       >
-        Test Button ({clicks})
+        Click for Love ✨
       </button>
+
+      {hearts > 0 && (
+        <div style={{ marginTop: "24px", fontSize: "48px", lineHeight: 1.2 }}>
+          <span role="img" aria-label="love">
+            ❤️
+          </span>
+          <p style={{ fontSize: "15px", margin: "8px 0 0", fontWeight: 600 }}>
+            Sent {hearts} {hearts === 1 ? "time" : "times"}
+          </p>
+        </div>
+      )}
     </main>
   );
 }
