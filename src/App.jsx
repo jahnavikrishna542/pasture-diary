@@ -1,671 +1,322 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
-import "./styles/agridairy.css";
-import {
-  PRODUCTS,
-  CATS,
-  PLANS,
-  REVIEWS,
-  productImage,
-  formatMoney,
-} from "./data/dairyData";
-
-const readJson = (key, fallback) => {
-  try {
-    const raw = localStorage.getItem(key);
-    return raw ? JSON.parse(raw) : fallback;
-  } catch {
-    return fallback;
-  }
-};
+import { useEffect, useState } from 'react';
+import { products, cats, plans, reviews } from './data.js';
+import { ProductCard, PlanCard } from './Cards.jsx';
+import { ModalBody, Drawer } from './Overlays.jsx';
+import { load } from './utils.js';
 
 export default function App() {
-  const [category, setCategory] = useState("All");
-  const [navOpen, setNavOpen] = useState(false);
-  const [cart, setCart] = useState(() => readJson("agriCart", {}));
-  const [wish, setWish] = useState(() => readJson("agriWish", []));
-  const [reviewIdx, setReviewIdx] = useState(0);
-  const [modalView, setModalView] = useState(null); // null | { type: ... }
-  const [searchQuery, setSearchQuery] = useState("");
-  const [notice, setNotice] = useState("");
-  const [planState, setPlanState] = useState(() =>
-    PLANS.map(() => ({ qty: "1", start: "" }))
-  );
+  const [menu, setMenu] = useState(false);
+  const [category, setCategory] = useState('All');
+  const [subs, setSubs] = useState({});
+  const [cart, setCart] = useState(() => load('agriCart', {}));
+  const [wish, setWish] = useState(() => load('agriWish', []));
+  const [modal, setModal] = useState(null);
+  const [drawer, setDrawer] = useState(false);
+  const [notice, setNotice] = useState(null);
+  const [pin, setPin] = useState('');
+  const [pinMsg, setPinMsg] = useState(null);
+  const [ri, setRi] = useState(0);
+  const count = Object.values(cart).reduce((a, b) => a + b, 0);
 
-  const timerRef = useRef(null);
-
-  const notify = (msg) => {
-    setNotice(msg);
-    clearTimeout(timerRef.current);
-    timerRef.current = setTimeout(() => setNotice(""), 2300);
-  };
-
+  useEffect(() => localStorage.setItem('agriCart', JSON.stringify(cart)), [cart]);
+  useEffect(() => localStorage.setItem('agriWish', JSON.stringify(wish)), [wish]);
   useEffect(() => {
-    localStorage.setItem("agriCart", JSON.stringify(cart));
-  }, [cart]);
-
+    if (!notice) return;
+    const t = setTimeout(() => setNotice(null), 2400);
+    return () => clearTimeout(t);
+  }, [notice]);
   useEffect(() => {
-    localStorage.setItem("agriWish", JSON.stringify(wish));
-  }, [wish]);
-
-  useEffect(() => {
-    const onKey = (e) => {
-      if (e.key === "Escape") setModalView(null);
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
+    const esc = e => { if (e.key === 'Escape') { setModal(null); setDrawer(false); } };
+    document.addEventListener('keydown', esc);
+    return () => document.removeEventListener('keydown', esc);
   }, []);
 
-  const cartCount = useMemo(
-    () => Object.values(cart).reduce((sum, n) => sum + n, 0),
-    [cart]
-  );
+  const notify = text => setNotice({ text });
+  const open = (type, arg) => setModal({ type, arg });
+  const close = () => setModal(null);
+  const link = (type, arg) => e => { e.preventDefault(); open(type, arg); };
 
-  const cartTotal = useMemo(
-    () =>
-      Object.entries(cart).reduce(
-        (sum, [idx, qty]) => sum + (PRODUCTS[Number(idx)]?.price || 0) * qty,
-        0
-      ),
-    [cart]
-  );
-
-  const addToCart = (idx) => {
-    setCart((prev) => ({ ...prev, [idx]: (prev[idx] || 0) + 1 }));
-    notify(`${PRODUCTS[idx].name} added to cart`);
-  };
-
-  const changeQty = (idx, delta) => {
-    setCart((prev) => {
-      const nextQty = (prev[idx] || 0) + delta;
-      const copy = { ...prev };
-      if (nextQty <= 0) delete copy[idx];
-      else copy[idx] = nextQty;
-      return copy;
+  function add(i) {
+    const key = `${i}_${subs[i] ? 'sub' : 'once'}`;
+    setCart(c => ({ ...c, [key]: (c[key] || 0) + 1 }));
+    notify(`${products[i][0]} (${subs[i] ? 'Daily Subscription' : 'One-Time'}) added`);
+  }
+  function qty(key, d) {
+    setCart(c => {
+      const next = { ...c, [key]: (c[key] || 0) + d };
+      if (next[key] <= 0) delete next[key];
+      return next;
     });
-  };
-
-  const toggleWish = (idx) => {
-    const exists = wish.includes(idx);
-    setWish((prev) => (exists ? prev.filter((x) => x !== idx) : [...prev, idx]));
-    notify(exists ? "Removed from wishlist" : "Saved to wishlist");
-  };
-
-  const subscribePlan = (idx) => {
-    const { qty, start } = planState[idx];
-    if (!start) {
-      notify("Choose a start date");
-      return;
-    }
-    const q = Number(qty);
-    const plan = PLANS[idx];
-    const saved = {
-      name: plan.name,
-      quantity: q,
-      start,
-      price: plan.price * q,
-      period: plan.period,
-    };
-    localStorage.setItem("agriPlan", JSON.stringify(saved));
-    setModalView({ type: "subscribed", plan: saved });
-  };
-
-  const savedOrder = readJson("agriOrder", null);
+  }
+  function toggleWish(i) {
+    const had = wish.includes(i);
+    setWish(had ? wish.filter(x => x !== i) : [...wish, i]);
+    notify(had ? 'Removed from wishlist' : 'Saved to wishlist');
+  }
+  function checkPincode(e) {
+    e.preventDefault();
+    const v = pin.trim();
+    const ok = /^500\d{3}$/.test(v);
+    setPinMsg({ ok, text: ok
+      ? `✓ Great news! Morning doorstep delivery before 7:00 AM is available for ${v}.`
+      : 'We currently deliver before 7 AM across Hyderabad (500xxx). Enter a 500xxx pincode or contact us for expansion alerts.' });
+  }
+  function subscribe(i, q, date) {
+    if (!date) return notify('Please select a start date');
+    localStorage.setItem('agriPlan', JSON.stringify({ name: plans[i][0], quantity: q, start: date, price: plans[i][3] * q }));
+    open('plan', { i, q, date });
+  }
+  function newsletter(e) {
+    e.preventDefault();
+    notify('Subscribed to AgriDairy farm notes');
+    e.target.reset();
+  }
 
   return (
     <>
-      <nav className="nav">
-        <a className="brand" href="#home">
-          ♧ AgriDairy<small>PURE · NATURAL · ORGANIC</small>
-        </a>
+  <div className="top">
+    ✦ MILKED AT 4:30 AM · CHILLED TO 4°C · DELIVERED BEFORE 7:00 AM IN HYDERABAD ✦
+  </div>
 
-        <div className={`navlinks ${navOpen ? "open" : ""}`} id="navlinks">
-          <a href="#home" onClick={() => setNavOpen(false)}>Home</a>
-          <a href="#shop" onClick={() => setNavOpen(false)}>Shop Dairy</a>
-          <a href="#farm" onClick={() => setNavOpen(false)}>Our Farm</a>
-          <a href="#story" onClick={() => setNavOpen(false)}>Our Story</a>
-          <a href="#plans" onClick={() => setNavOpen(false)}>Subscription</a>
-          <a href="#contact" onClick={() => setNavOpen(false)}>Contact</a>
+  <header className="nav">
+    <a href="#hero" className="brand">
+      <img src="images/gir-family.svg" alt="AgriDairy Logo" className="brand-mark" />
+      <span>AgriDairy<small>PURE · A2 GIR · ORGANIC</small></span>
+    </a>
+
+    <nav className={`navlinks ${menu ? 'open' : ''}`} id="navlinks">
+      <a href="#hero" onClick={() => setMenu(false)}>Home</a>
+      <a href="#shop" onClick={() => setMenu(false)}>Shop Dairy</a>
+      <a href="#farm" onClick={() => setMenu(false)}>Our Farm</a>
+      <a href="#journey" onClick={() => setMenu(false)}>Quality &amp; Process</a>
+      <a href="#plans" onClick={() => setMenu(false)}>Subscriptions</a>
+      <a href="#footer" onClick={() => setMenu(false)}>Contact</a>
+    </nav>
+
+    <div className="actions">
+      <button className="icon-btn" onClick={() => open('search')} aria-label="Search" title="Search Products">⌕</button>
+      <button className="icon-btn" onClick={() => open('lab')} aria-label="Lab Report" title="Today's A2 Lab Report">🧪</button>
+      <button className="icon-btn" onClick={() => open('account')} aria-label="Account" title="Customer Profile">♙</button>
+      <button className="cart-btn" onClick={() => setDrawer(true)} aria-label="Cart">
+        🛒 <span id="count">{count}</span>
+      </button>
+      <a href="#shop" className="btn shopnav">Shop Now →</a>
+      <button className="mobile icon-btn" onClick={() => setMenu(!menu)} aria-label="Menu">☰</button>
+    </div>
+  </header>
+
+  <section className="hero" id="hero">
+    <div className="hero-inner">
+      <div className="hero-content">
+        <span className="eyebrow">The Heritage Gir Cow Collection</span>
+        <h1>Pure by Nature.<br />Rich in <em>Every Drop.</em></h1>
+        <p>
+          Ethically sourced A2 milk, hand-churned Vedic Bilona ghee, and artisan dairy from free-grazing Gir cows—delivered fresh to your doorstep every morning.
+        </p>
+
+        <div className="hero-cta">
+          <a href="#shop" className="btn primary">Shop Premium Dairy →</a>
+          <a href="#plans" className="btn outline">Start Daily Subscription</a>
         </div>
 
-        <div className="actions">
-          <button
-            type="button"
-            className="outline mobile"
-            onClick={() => setNavOpen((o) => !o)}
-          >
-            ☰
-          </button>
-          <button
-            type="button"
-            className="outline"
-            aria-label="Search"
-            onClick={() => {
-              setSearchQuery("");
-              setModalView({ type: "search" });
-            }}
-          >
-            ⌕
-          </button>
-          <button
-            type="button"
-            className="outline"
-            aria-label="Account"
-            onClick={() => setModalView({ type: "account" })}
-          >
-            ♙
-          </button>
-          <button
-            type="button"
-            className="outline"
-            aria-label="Cart"
-            onClick={() => setModalView({ type: "cart" })}
-          >
-            🛒 <span>{cartCount}</span>
-          </button>
-          <a className="btn shopnav" href="#shop">
-            Shop Now →
-          </a>
+        <form className="pincode-box" onSubmit={checkPincode}>
+          <input type="text" id="pincodeInput" maxLength="6" placeholder="Enter Hyderabad pincode (e.g. 500033)" required value={pin} onChange={e => setPin(e.target.value)} />
+          <button type="submit">Check 7 AM Delivery</button>
+        </form>
+        <div className="pincode-result" style={{ color: pinMsg?.ok ? '#173F35' : '#A65032' }}>{pinMsg?.text}</div>
+
+        <div className="quality">
+          ✦ 100% A2 BETA-CASEIN · ANTIBIOTIC-FREE · GLASS BOTTLE PACKAGING ✦
         </div>
-      </nav>
+      </div>
+    </div>
+  </section>
 
-      <section className="hero" id="home">
-        <div className="hero-inner">
-          <div className="eyebrow">The AgriDairy collection</div>
-          <h1>
-            Pure by Nature.<br />Rich in <em>Every Drop.</em>
-          </h1>
-          <p>
-            Experience farm-fresh, naturally nourishing dairy crafted with care and delivered
-            straight to your doorstep.
-          </p>
-          <a className="btn" href="#shop">
-            Shop Premium Dairy →
-          </a>
-          <a className="btn outline" href="#farm">
-            Explore Our Farm
-          </a>
-          <div className="quality">
-            ✦ &nbsp; FARM FRESH &nbsp; · &nbsp; CAREFULLY CRAFTED &nbsp; · &nbsp; HOME DELIVERY
-          </div>
+  <section className="trust-strip">
+    <div className="trust-inner">
+      <div><strong>4:30 AM</strong><span>Fresh Morning Milking</span></div>
+      <div><strong>4°C Cold-Chain</strong><span>Zero Preservatives</span></div>
+      <div><strong>FSSAI &amp; Lab Tested</strong><span>28-Point Purity Check</span></div>
+      <div><strong>Eco Glass Bottles</strong><span>Sanitized &amp; Reusable</span></div>
+    </div>
+  </section>
+
+  <section className="section" id="shop">
+    <div className="section-head">
+      <div>
+        <span className="eyebrow">The Boutique</span>
+        <h2>Our Premium Dairy Collection</h2>
+      </div>
+      <div className="filters">
+        {cats.map(c => <button key={c} className={c === category ? 'active' : ''} onClick={() => setCategory(c)}>{c}</button>)}
+      </div>
+    </div>
+    <div className="products">
+      {products.map((p, i) => (category === 'All' || p[1] === category) && (
+        <ProductCard key={i} p={p} isSub={!!subs[i]} wished={wish.includes(i)}
+          onMode={v => setSubs({ ...subs, [i]: v })} onAdd={() => add(i)}
+          onWish={() => toggleWish(i)} onDetail={() => open('detail', i)} />
+      ))}
+    </div>
+  </section>
+
+  <section className="section" id="farm">
+    <div className="farm">
+      <div className="gir-gallery">
+        <img src="images/farm-background.png" alt="Gir mother cow with her calf in pasture" />
+        <div className="gir-gallery-small">
+          <img src="images/gir-calf.png" alt="Young Gir calf at our farm" />
+          <img src="images/gir-illustration.png" alt="Illustrated Gir cow heritage art" />
         </div>
-      </section>
-
-      <section className="section" id="shop">
-        <div className="center">
-          <div className="eyebrow">The boutique</div>
-          <h2>Our Premium Dairy Collection</h2>
+      </div>
+      <div className="copy">
+        <span className="eyebrow">Our Farm Story</span>
+        <h2>From Our Green Pastures to Your Family.</h2>
+        <p>
+          At AgriDairy, calves always feed first. Our native Indian Gir cows graze freely on pesticide-free organic fodder, herbs, and open pastures—producing naturally sweet, easy-to-digest A2 milk rich in omega-3 and essential nutrients.
+        </p>
+        <div className="farm-badges">
+          <span>🌿 Calf-First Ethical Milking</span>
+          <span>☀️ Open-Pasture Grazing</span>
         </div>
+        <button className="btn primary" onClick={() => open('lab')}>Inspect Today's Milk Lab Report →</button>
+      </div>
+    </div>
+  </section>
 
-        <div className="filters">
-          {CATS.map((c) => (
-            <button
-              key={c}
-              type="button"
-              className={c === category ? "active" : ""}
-              onClick={() => setCategory(c)}
-            >
-              {c}
-            </button>
-          ))}
+  <section className="section">
+    <div className="center">
+      <span className="eyebrow">The AgriDairy Promise</span>
+      <h2>Why Families Trust Our Dairy</h2>
+    </div>
+    <div className="features">
+      <div className="feature">
+        <div className="symbol">🌾</div>
+        <h3>Single-Origin A2</h3>
+        <p>Pure indigenous Gir herd with verified A2 protein genetics—never mixed or standardized.</p>
+      </div>
+      <div className="feature">
+        <div className="symbol">🏺</div>
+        <h3>Vedic Bilona Craft</h3>
+        <p>Curd slow-churned bi-directionally in clay pots during Brahma Muhurta for golden ghee.</p>
+      </div>
+      <div className="feature">
+        <div className="symbol">🧪</div>
+        <h3>Daily Batch Testing</h3>
+        <p>Every morning batch is tested for fat, SNF, and zero adulteration before bottling.</p>
+      </div>
+      <div className="feature">
+        <div className="symbol">🌅</div>
+        <h3>Silent 7 AM Drop</h3>
+        <p>Contactless doorstep delivery in insulated bags before your morning tea or coffee.</p>
+      </div>
+    </div>
+  </section>
+
+  <section className="section journey-wrap" id="journey">
+    <div className="center">
+      <span className="eyebrow">Our Process</span>
+      <h2>Farm-to-Home Journey</h2>
+    </div>
+    <div className="steps">
+      <div className="step"><b>1</b><h3>Organic Grazing</h3><p>Herbal fodder &amp; clean water</p></div>
+      <div className="step"><b>2</b><h3>Calf-First Milking</h3><p>Hygienic touch-free parlor</p></div>
+      <div className="step"><b>3</b><h3>Instant Chilling</h3><p>Cooled to 4°C within 20 mins</p></div>
+      <div className="step"><b>4</b><h3>Lab &amp; Glass Seal</h3><p>28-point purity verification</p></div>
+      <div className="step"><b>5</b><h3>Doorstep by 7 AM</h3><p>Delivered fresh to your home</p></div>
+    </div>
+  </section>
+
+  <section className="section" id="plans">
+    <div className="center">
+      <span className="eyebrow">Freshness on Repeat</span>
+      <h2>Flexible Morning Subscription Plans</h2>
+      <p className="subtext">Pause, skip, or modify your morning delivery anytime with one tap.</p>
+    </div>
+    <div className="plans">
+      {plans.map((p, i) => <PlanCard key={i} p={p} onStart={(q, date) => subscribe(i, q, date)} />)}
+    </div>
+  </section>
+
+  <section className="section">
+    <div className="promo">
+      <div>
+        <span className="eyebrow">First-Time Trial Box</span>
+        <h2>Experience 3 Days of Farm-Fresh A2 Milk.</h2>
+        <p>Sample our signature Gir A2 Milk, Thick Curd, and Bilona Ghee at a special introductory price.</p>
+      </div>
+      <a href="#shop" className="btn primary">Explore Trial &amp; Collection →</a>
+    </div>
+  </section>
+
+  <section className="section center">
+    <span className="eyebrow">Customer Stories</span>
+    <h2>What Hyderabad Families Say</h2>
+    <div className="review-box">
+      <button className="outline round-btn" onClick={() => setRi((ri + (-1) + reviews.length) % reviews.length)} aria-label="Previous review">←</button>
+      <div className="review">
+        <div className="stars">★★★★★</div>{reviews[ri][0]}<small>— {reviews[ri][1]}</small>
+      </div>
+      <button className="outline round-btn" onClick={() => setRi((ri + (1) + reviews.length) % reviews.length)} aria-label="Next review">→</button>
+    </div>
+  </section>
+
+  <footer id="footer">
+    <div className="footergrid">
+      <div>
+        <div className="brand">
+          AgriDairy<small>PURE · A2 GIR · ORGANIC</small>
         </div>
+        <p className="footer-desc">
+          Artisanal farm-to-home A2 dairy crafted with reverence for native Gir cattle and traditional Indian wellness.
+        </p>
+      </div>
+      <div>
+        <h4>Quick Links</h4>
+        <a href="#shop">Shop Dairy</a>
+        <a href="#farm">Our Farm</a>
+        <a href="#plans">Subscriptions</a>
+        <a href="#journey">Quality Process</a>
+      </div>
+      <div>
+        <h4>Customer Support</h4>
+        <a href="#" onClick={link('orders')}>Track Order</a>
+        <a href="javascript:void(0)" onClick={() => open('lab')}>Batch Lab Report</a>
+        <a href="#" onClick={link('support')}>Contact Concierge</a>
+        <a href="#" onClick={link('policy', 'Delivery Information')}>Delivery Areas</a>
+      </div>
+      <div>
+        <h4>Farm Journal &amp; Offers</h4>
+        <p className="footer-desc">Receive harvest notes, Bilona batch alerts, and seasonal offers.</p>
+        <form className="newsletter-form" onSubmit={newsletter}>
+          <input type="email" placeholder="Your email address" required />
+          <button type="submit">Subscribe</button>
+        </form>
+      </div>
+    </div>
+    <div className="footer-bottom">
+      <span>© 2026 AgriDairy · Farm-to-Home A2 Boutique</span>
+      <div>
+        <a href="#" onClick={link('policy', 'Privacy Policy')}>Privacy</a> ·
+        <a href="#" onClick={link('policy', 'Terms of Service')}>Terms</a>
+      </div>
+    </div>
+  </footer>
 
-        <div className="products">
-          {PRODUCTS.map((p, i) =>
-            category === "All" || p.category === category ? (
-              <article className="product" key={p.name}>
-                <img src={productImage(p.photoId)} alt={p.name} />
-                <button
-                  type="button"
-                  className="wish"
-                  aria-label="Wishlist"
-                  onClick={() => toggleWish(i)}
-                >
-                  {wish.includes(i) ? "♥" : "♡"}
-                </button>
-                <div className="info">
-                  <span className="tag">Farm fresh</span>
-                  <h3
-                    style={{ cursor: "pointer" }}
-                    onClick={() => setModalView({ type: "detail", index: i })}
-                  >
-                    {p.name}
-                  </h3>
-                  <p>{p.desc}</p>
-                  <span>{p.unit}</span>
-                  <span className="stars">★ {p.rating} / 5</span>
-                  <div className="price">{formatMoney(p.price)}</div>
-                  <button type="button" className="add" onClick={() => addToCart(i)}>
-                    Add to Cart
-                  </button>
-                </div>
-              </article>
-            ) : null
-          )}
+      <div className={`overlay ${modal ? 'open' : ''}`} onClick={e => e.target === e.currentTarget && close()}>
+        <div className="modal">
+          <button className="close" onClick={close}>✕</button>
+          {modal && <ModalBody key={modal.type + modal.arg} {...modal} {...{ open, close, notify, add, wish, toggleWish, cart, setCart }} />}
         </div>
-      </section>
+      </div>
 
-      <section className="farm" id="farm">
-        <div className="copy" id="story">
-          <div className="eyebrow">Our farm story</div>
-          <h2>From Our Green Pastures to Your Family.</h2>
-          <p>
-            Our farm-to-home vision celebrates healthy pastures, responsible animal care and
-            traditional dairy craftsmanship. Discover the journey behind every bottle.
-          </p>
-          <a className="btn" href="#journey">
-            Explore the journey →
-          </a>
-        </div>
-      </section>
+      <div className={`drawer-overlay ${drawer ? 'open' : ''}`} onClick={e => e.target === e.currentTarget && setDrawer(false)}>
+        <aside className="drawer">
+          <Drawer cart={cart} qty={qty} wishCount={wish.length} close={() => setDrawer(false)} open={open} />
+        </aside>
+      </div>
 
-      <section className="benefits">
-        <div className="section">
-          <div className="center">
-            <div className="eyebrow">The AgriDairy promise</div>
-            <h2>Why Choose Us?</h2>
-          </div>
-          <div className="features">
-            <div className="feature">
-              <div className="symbol">♧</div>
-              <h3>Farm Fresh</h3>From pasture to plate
-            </div>
-            <div className="feature">
-              <div className="symbol">♧</div>
-              <h3>Nourishing Dairy</h3>Everyday goodness
-            </div>
-            <div className="feature">
-              <div className="symbol">♢</div>
-              <h3>Hygienic Processing</h3>Care at every step
-            </div>
-            <div className="feature">
-              <div className="symbol">♧</div>
-              <h3>Doorstep Delivery</h3>Convenient and fresh
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <section className="section center" id="journey">
-        <div className="eyebrow">Our process</div>
-        <h2>Farm-to-Home Journey</h2>
-        <div className="steps">
-          <div className="step"><b>1</b><h3>Green Pastures</h3></div>
-          <div className="step"><b>2</b><h3>Responsible Milking</h3></div>
-          <div className="step"><b>3</b><h3>Quality Testing</h3></div>
-          <div className="step"><b>4</b><h3>Fresh Packaging</h3></div>
-          <div className="step"><b>5</b><h3>Home Delivery</h3></div>
-        </div>
-      </section>
-
-      <section className="section" id="plans">
-        <div className="center">
-          <div className="eyebrow">Freshness on repeat</div>
-          <h2>Subscription Plans</h2>
-        </div>
-        <div className="plans">
-          {PLANS.map((plan, i) => (
-            <div className="plan" key={plan.name}>
-              {plan.popular && <span className="eyebrow">Most popular</span>}
-              <h3>{plan.name}</h3>
-              <p>{formatMoney(plan.price)} / {plan.period} · base plan</p>
-              <label>
-                Quantity
-                <select
-                  value={planState[i].qty}
-                  onChange={(e) =>
-                    setPlanState((prev) =>
-                      prev.map((item, idx) => (idx === i ? { ...item, qty: e.target.value } : item))
-                    )
-                  }
-                >
-                  <option value="1">1</option>
-                  <option value="2">2</option>
-                  <option value="3">3</option>
-                </select>
-              </label>
-              <label>
-                Start date
-                <input
-                  type="date"
-                  value={planState[i].start}
-                  onChange={(e) =>
-                    setPlanState((prev) =>
-                      prev.map((item, idx) => (idx === i ? { ...item, start: e.target.value } : item))
-                    )
-                  }
-                />
-              </label>
-              <button type="button" onClick={() => subscribePlan(i)}>
-                Subscribe Now
-              </button>
-            </div>
-          ))}
-        </div>
-      </section>
-
-      <section className="promo">
-        <div className="eyebrow">The premium collection</div>
-        <h2>Experience the Luxury of Freshness.</h2>
-        <a href="#shop" className="btn">Discover Our Collection →</a>
-      </section>
-
-      <section className="section center">
-        <div className="eyebrow">Customer stories · sample reviews</div>
-        <h2>What Our Customers Say</h2>
-        <div className="review">
-          <div className="stars">★★★★★</div>
-          {REVIEWS[reviewIdx][0]}
-          <small>— {REVIEWS[reviewIdx][1]}</small>
-        </div>
-        <button
-          type="button"
-          className="outline"
-          style={{ color: "#173F35", marginRight: 8 }}
-          onClick={() => setReviewIdx((i) => (i - 1 + REVIEWS.length) % REVIEWS.length)}
-        >
-          ←
-        </button>
-        <button
-          type="button"
-          className="outline"
-          style={{ color: "#173F35" }}
-          onClick={() => setReviewIdx((i) => (i + 1) % REVIEWS.length)}
-        >
-          →
-        </button>
-      </section>
-
-      <footer id="contact">
-        <div className="footergrid">
-          <div>
-            <div className="brand">♧ AgriDairy<small>PURE · NATURAL · ORGANIC</small></div>
-            <p>Farm-to-home dairy boutique.</p>
-          </div>
-          <div>
-            <b>Quick links</b>
-            <a href="#shop">Shop Dairy</a>
-            <a href="#farm">Our Farm</a>
-            <a href="#plans">Subscriptions</a>
-          </div>
-          <div>
-            <b>Customer support</b>
-            <a href="#contact" onClick={(e) => { e.preventDefault(); setModalView({ type: "orders" }); }}>
-              Track Order
-            </a>
-            <a href="#contact" onClick={(e) => { e.preventDefault(); setModalView({ type: "support" }); }}>
-              Contact
-            </a>
-            <a href="#contact" onClick={(e) => { e.preventDefault(); setModalView({ type: "policy", title: "Delivery information" }); }}>
-              Delivery information
-            </a>
-          </div>
-          <div>
-            <b>Newsletter</b>
-            <p>Receive collection updates.</p>
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                const email = new FormData(e.currentTarget).get("email");
-                localStorage.setItem("agriNewsletter", String(email || ""));
-                notify("Newsletter signup saved locally");
-                e.currentTarget.reset();
-              }}
-            >
-              <input type="email" name="email" placeholder="Email address" required />
-              <button type="submit">Subscribe</button>
-            </form>
-          </div>
-        </div>
-        <hr style={{ border: 0, borderTop: "1px solid #C5A46D66", margin: "25px 0" }} />
-        <small>© 2026 AgriDairy · Demo storefront</small> &nbsp;
-        <a style={{ display: "inline" }} href="#contact" onClick={(e) => { e.preventDefault(); setModalView({ type: "policy", title: "Privacy policy" }); }}>
-          Privacy
-        </a>{" "}
-        ·{" "}
-        <a style={{ display: "inline" }} href="#contact" onClick={(e) => { e.preventDefault(); setModalView({ type: "policy", title: "Terms & conditions" }); }}>
-          Terms
-        </a>
-      </footer>
-
-      {modalView && (
-        <div
-          className="overlay"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setModalView(null);
-          }}
-        >
-          <div className="modal">
-            <button type="button" className="close" onClick={() => setModalView(null)}>
-              ✕
-            </button>
-
-            {modalView.type === "detail" && (() => {
-              const p = PRODUCTS[modalView.index];
-              return (
-                <>
-                  <img
-                    src={productImage(p.photoId)}
-                    alt={p.name}
-                    style={{ width: "100%", maxHeight: 220, objectFit: "cover", borderRadius: 10 }}
-                  />
-                  <h2>{p.name}</h2>
-                  <p>{p.desc} · {p.unit}</p>
-                  <p>★ {p.rating} · {formatMoney(p.price)}</p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      addToCart(modalView.index);
-                      setModalView(null);
-                    }}
-                  >
-                    Add to Cart
-                  </button>
-                </>
-              );
-            })()}
-
-            {modalView.type === "cart" && (
-              <>
-                <h2>Your Cart</h2>
-                {Object.keys(cart).length ? (
-                  Object.entries(cart).map(([idx, qty]) => {
-                    const p = PRODUCTS[Number(idx)];
-                    return (
-                      <div className="cartrow" key={idx}>
-                        <span>{p.name}<br />{formatMoney(p.price * qty)}</span>
-                        <span>
-                          <button type="button" onClick={() => changeQty(Number(idx), -1)}>−</button>{" "}
-                          {qty}{" "}
-                          <button type="button" onClick={() => changeQty(Number(idx), 1)}>+</button>
-                        </span>
-                      </div>
-                    );
-                  })
-                ) : (
-                  <p>Your cart is empty.</p>
-                )}
-                <h3>Total: {formatMoney(cartTotal)}</h3>
-                {cartTotal > 0 && (
-                  <button type="button" onClick={() => setModalView({ type: "checkout" })}>
-                    Checkout
-                  </button>
-                )}
-                <p>
-                  <button type="button" className="outline" onClick={() => setModalView({ type: "wishlist" })}>
-                    Wishlist ({wish.length})
-                  </button>
-                </p>
-              </>
-            )}
-
-            {modalView.type === "wishlist" && (
-              <>
-                <h2>Wishlist</h2>
-                {wish.length ? (
-                  wish.map((idx) => (
-                    <div className="cartrow" key={idx}>
-                      {PRODUCTS[idx].name}
-                      <span>
-                        <button type="button" onClick={() => addToCart(idx)}>Add</button>{" "}
-                        <button type="button" onClick={() => toggleWish(idx)}>Remove</button>
-                      </span>
-                    </div>
-                  ))
-                ) : (
-                  <p>No saved items.</p>
-                )}
-              </>
-            )}
-
-            {modalView.type === "search" && (
-              <>
-                <h2>Search dairy</h2>
-                <input
-                  placeholder="Search products…"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  autoFocus
-                />
-                <div>
-                  {PRODUCTS.map((p, i) =>
-                    p.name.toLowerCase().includes(searchQuery.toLowerCase()) ? (
-                      <div className="cartrow" key={p.name}>
-                        <span>{p.name} · {formatMoney(p.price)}</span>
-                        <button type="button" onClick={() => setModalView({ type: "detail", index: i })}>
-                          View
-                        </button>
-                      </div>
-                    ) : null
-                  )}
-                </div>
-              </>
-            )}
-
-            {modalView.type === "account" && (
-              <>
-                <h2>Customer account</h2>
-                <p className="muted">Local demo account, not a secure authentication service.</p>
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    const fd = new FormData(e.currentTarget);
-                    localStorage.setItem("agriName", String(fd.get("customer") || ""));
-                    localStorage.setItem("agriEmail", String(fd.get("email") || ""));
-                    setModalView(null);
-                    notify("Profile saved on this device");
-                  }}
-                >
-                  <p>
-                    <input
-                      name="customer"
-                      placeholder="Full name"
-                      required
-                      defaultValue={(localStorage.getItem("agriName") || "").replace(/[^a-zA-Z ]/g, "")}
-                    />
-                  </p>
-                  <p>
-                    <input
-                      name="email"
-                      type="email"
-                      placeholder="Email address"
-                      required
-                      defaultValue={localStorage.getItem("agriEmail") || ""}
-                    />
-                  </p>
-                  <button type="submit">Save profile</button>
-                </form>
-                <p>
-                  <button type="button" className="outline" onClick={() => setModalView({ type: "wishlist" })}>
-                    Wishlist
-                  </button>
-                </p>
-              </>
-            )}
-
-            {modalView.type === "checkout" && (
-              <>
-                <h2>Checkout</h2>
-                <p className="muted">Demo checkout — no payment will be collected.</p>
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    const id = "AG" + Date.now().toString().slice(-7);
-                    localStorage.setItem(
-                      "agriOrder",
-                      JSON.stringify({ id, items: cart, status: "Order received (demo)" })
-                    );
-                    setCart({});
-                    setModalView({ type: "orderPlaced", id });
-                  }}
-                >
-                  <p><input placeholder="Full name" required /></p>
-                  <p><input placeholder="Delivery address" required /></p>
-                  <p><input placeholder="Phone number" type="tel" required /></p>
-                  <button type="submit">Place demo order</button>
-                </form>
-              </>
-            )}
-
-            {modalView.type === "orderPlaced" && (
-              <>
-                <h2>Order received</h2>
-                <p>Demo order {modalView.id} has been saved on this device.</p>
-              </>
-            )}
-
-            {modalView.type === "orders" && (
-              <>
-                <h2>Order tracking</h2>
-                <p>
-                  {savedOrder
-                    ? `${savedOrder.id} — ${savedOrder.status}`
-                    : "No orders saved on this device."}
-                </p>
-              </>
-            )}
-
-            {modalView.type === "subscribed" && (
-              <>
-                <h2>Subscription saved</h2>
-                <p>
-                  {modalView.plan.name} · {modalView.plan.quantity} unit(s) ·{" "}
-                  {formatMoney(modalView.plan.price)} / {modalView.plan.period}
-                </p>
-                <p>Start: {modalView.plan.start}. Saved locally as a demo.</p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    localStorage.removeItem("agriPlan");
-                    setModalView(null);
-                    notify("Subscription removed");
-                  }}
-                >
-                  Cancel subscription
-                </button>
-              </>
-            )}
-
-            {modalView.type === "support" && (
-              <>
-                <h2>Contact</h2>
-                <p>This is a demo storefront. Connect your customer support email before launch.</p>
-              </>
-            )}
-
-            {modalView.type === "policy" && (
-              <>
-                <h2>{modalView.title}</h2>
-                <p>
-                  Demo storefront: no real payments or deliveries are processed. Replace this section
-                  with your verified business policy before launch.
-                </p>
-              </>
-            )}
-          </div>
-        </div>
-      )}
-
-      {notice && <div id="notice">{notice}</div>}
+      <div id="notice" style={{ display: notice ? 'block' : 'none' }}>{notice?.text}</div>
     </>
   );
 }
